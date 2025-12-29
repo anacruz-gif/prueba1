@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ITU Vida Nueva - Dashboard Black Edition</title>
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-database.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root {
+            --primary-color: #00d4ff;
+            --bg-dark: #0f0f0f;
+            --card-bg: #1e1e1e;
+            --text-main: #ffffff;
+            --text-dim: #b3b3b3;
+            --accent: #ff004c;
+        }
+
+        body { 
+            font-family: 'Inter', 'Segoe UI', sans-serif; 
+            background-color: var(--bg-dark); 
+            color: var(--text-main); 
+            margin: 0; 
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        /* --- Panel de Configuración Inicial --- */
+        #config-panel {
+            background: var(--card-bg);
+            padding: 2rem;
+            border-radius: 15px;
+            border: 1px solid var(--primary-color);
+            text-align: center;
+            width: 90%;
+            max-width: 400px;
+            margin-top: 50px;
+        }
+
+        input {
+            width: 100%;
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 5px;
+            border: 1px solid #444;
+            background: #2a2a2a;
+            color: white;
+            box-sizing: border-box;
+        }
+
+        button {
+            background: var(--primary-color);
+            color: black;
+            border: none;
+            padding: 12px 25px;
+            border-radius: 5px;
+            font-weight: bold;
+            cursor: pointer;
+            margin-top: 10px;
+        }
+
+        /* --- Dashboard (Oculto al inicio) --- */
+        #main-dashboard { display: none; width: 100%; max-width: 1000px; }
+
+        header { 
+            text-align: center; 
+            margin-bottom: 30px; 
+            border-bottom: 2px solid var(--primary-color); 
+            padding-bottom: 15px;
+            width: 100%;
+        }
+
+        .datetime { color: var(--primary-color); font-family: monospace; font-size: 1.1rem; }
+
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+
+        .card { 
+            background: var(--card-bg); 
+            padding: 20px; 
+            border-radius: 12px; 
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+
+        .status-val { font-size: 2.5rem; font-weight: 800; color: var(--primary-color); margin: 10px 0; }
+        
+        .progress-container { background: #333; height: 12px; border-radius: 10px; overflow: hidden; margin: 15px 0; }
+        .progress-bar { height: 100%; background: var(--primary-color); width: 0%; transition: 0.5s; box-shadow: 0 0 10px var(--primary-color); }
+
+        h3 { margin-top: 0; color: var(--text-dim); text-transform: uppercase; font-size: 0.9rem; letter-spacing: 1px; }
+    </style>
+</head>
+<body>
+
+    <div id="config-panel">
+        <h2 style="color: var(--primary-color);">Configuración de Enlace</h2>
+        <p style="color: var(--text-dim); font-size: 0.8rem;">Ingrese las credenciales de Firebase para comenzar</p>
+        <input type="text" id="api_key" placeholder="API Key de Firebase">
+        <input type="text" id="db_url" placeholder="URL de Database (https://...)">
+        <input type="text" id="project_id" placeholder="Project ID">
+        <button onclick="conectarFirebase()">CONECTAR SISTEMA</button>
+    </div>
+
+    <div id="main-dashboard">
+        <header>
+            <h1 style="margin: 0; font-size: 1.5rem;">Instituto Tecnológico Universitario Vida Nueva</h1>
+            <div id="reloj" class="datetime">--:--:--</div>
+        </header>
+
+        <div class="grid">
+            <div class="card" style="grid-column: span 1;">
+                <h3>Gesto Detectado</h3>
+                <div id="estado" class="status-val">ESPERANDO...</div>
+                <p style="color: var(--text-dim)">Confianza del Modelo:</p>
+                <div class="progress-container">
+                    <div id="barra" class="progress-bar"></div>
+                </div>
+                <div id="confianza" style="font-weight: bold; font-size: 1.2rem;">0%</div>
+            </div>
+
+            <div class="card">
+                <h3>Distribución de Probabilidad</h3>
+                <canvas id="chartGestos"></canvas>
+            </div>
+
+            <div class="card" style="grid-column: span 1;">
+                <h3>Monitor de Intensidad (Real-time)</h3>
+                <canvas id="chartLinea"></canvas>
+            </div>
+        </div>
+    </div>
+
+<script>
+    let chartG, chartL;
+
+    function actualizarReloj() {
+        const ahora = new Date();
+        document.getElementById('reloj').innerText = ahora.toLocaleString('es-EC');
+    }
+    setInterval(actualizarReloj, 1000);
+
+    function conectarFirebase() {
+        const apiKey = document.getElementById('api_key').value;
+        const dbUrl = document.getElementById('db_url').value;
+        const projId = document.getElementById('project_id').value;
+
+        if(!apiKey || !dbUrl) return alert("Por favor complete los campos");
+
+        const firebaseConfig = { apiKey: apiKey, databaseURL: dbUrl, projectId: projId };
+
+        try {
+            firebase.initializeApp(firebaseConfig);
+            const db = firebase.database();
+            
+            // Ocultar login, mostrar dashboard
+            document.getElementById('config-panel').style.display = 'none';
+            document.getElementById('main-dashboard').style.display = 'block';
+
+            inicializarGraficas();
+            iniciarEscucha(db);
+        } catch (e) {
+            alert("Error de conexión: " + e.message);
+        }
+    }
+
+    function inicializarGraficas() {
+        // Configuración de Chart.js para Modo Oscuro
+        Chart.defaults.color = '#b3b3b3';
+        Chart.defaults.borderColor = '#333';
+
+        chartG = new Chart(document.getElementById('chartGestos'), {
+            type: 'bar',
+            data: {
+                labels: ['Gesto A', 'Gesto B', 'Gesto C'],
+                datasets: [{
+                    label: '% Probabilidad',
+                    data: [0, 0, 0],
+                    backgroundColor: '#00d4ff'
+                }]
+            }
+        });
+
+        chartL = new Chart(document.getElementById('chartLinea'), {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [{
+                    label: 'Intensidad',
+                    data: [],
+                    borderColor: '#ff004c',
+                    backgroundColor: 'rgba(255, 0, 76, 0.1)',
+                    fill: true,
+                    tension: 0.3
+                }]
+            }
+        });
+    }
+
+    function iniciarEscucha(db) {
+        db.ref('vibracion').on('value', (snapshot) => {
+            const data = snapshot.val();
+            if (data) {
+                document.getElementById('estado').innerText = data.estado.toUpperCase();
+                document.getElementById('confianza').innerText = data.confianza.toFixed(2) + "%";
+                document.getElementById('barra').style.width = data.confianza + "%";
+
+                // Actualizar Barras
+                chartG.data.datasets[0].data = [data.confianza, Math.random()*20, Math.random()*10]; // Simulación de otros gestos
+                chartG.update();
+
+                // Actualizar Línea
+                const now = new Date().toLocaleTimeString();
+                chartL.data.labels.push(now);
+                chartL.data.datasets[0].data.push(data.confianza);
+                if(chartL.data.labels.length > 15) {
+                    chartL.data.labels.shift();
+                    chartL.data.datasets[0].data.shift();
+                }
+                chartL.update();
+            }
+        });
+    }
+</script>
+</body>
+</html>
